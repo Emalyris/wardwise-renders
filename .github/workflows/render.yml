@@ -1,0 +1,47 @@
+# WHAT THIS FILE DOES: renders one WardWise explainer video (a folder in videos/ of the PRIVATE repo
+# Emalyris/wardwise-explainers) on GitHub's free computers. This repo is public; the video sources are fetched with
+# the secret RENDER_TOKEN. Use: Actions > "Render a video" > Run workflow > the slug > Run. Download "video-<slug>".
+# CAUTION: artifacts of a public repo can be downloaded by anyone with the run link. Videos are made to be public.
+name: Render a video
+on:
+  workflow_dispatch:
+    inputs:
+      slug: { description: 'Video folder in videos/ (for example short-burns-painless)', required: true }
+      voice: { description: 'Voice-over (yes or no)', required: true, default: 'yes' }
+permissions: { contents: read }
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults: { run: { working-directory: src } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.RENDER_TOKEN }}', path: src, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: ffmpeg 7+ (Ubuntu ships 6.1, too old for the loudness step)
+        run: |
+          curl -sSL -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+          mkdir -p /tmp/ff && tar xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1
+          echo "/tmp/ff/bin" >> "$GITHUB_PATH"
+      - name: Cache Lemo-Opuscar (tools and the 350 MB voice model)
+        uses: actions/cache@v4
+        with: { path: src/.lemo, key: 'lemo-8ca0dd805e214bcc1d30714cd5b9d21cc02a454b-${{ inputs.voice }}' }
+      - name: Render
+        run: sh tools/render.sh "${{ inputs.slug }}" "${{ inputs.voice }}"
+      - name: Pack for every platform
+        run: |
+          python3 tools/post-from-script.py "videos/${{ inputs.slug }}" > /tmp/post.json
+          python3 tools/platforms.py "out/${{ inputs.slug }}.mp4" /tmp/post.json "out/${{ inputs.slug }}-platforms"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-${{ inputs.slug }}
+          retention-days: 14
+          path: |
+            src/out/${{ inputs.slug }}.mp4
+            src/out/${{ inputs.slug }}.srt
+            src/out/${{ inputs.slug }}-youtube.txt
+            src/out/${{ inputs.slug }}-status-*.mp4
+            src/out/${{ inputs.slug }}-platforms/**

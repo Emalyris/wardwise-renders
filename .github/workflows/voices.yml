@@ -1,0 +1,68 @@
+# WHAT THIS FILE DOES: records WardWise note voices and two-host podcasts with the free Kokoro voice, on 20 GitHub
+# computers at once, and publishes them to the public voices site (Emalyris/wardwise-voices).
+# This repo is PUBLIC so GitHub's computers are free. The notes themselves stay in the PRIVATE repo
+# Emalyris/wardwise-explainers: each run fetches them with the secret RENDER_TOKEN. Nothing private is saved here.
+# Only notes and podcasts whose words changed are recorded again (it compares with the live index.json).
+# Runs: every night (catches new notes), or Actions > "Record note voices" > Run workflow (one unit or all).
+name: Record note voices
+on:
+  schedule:
+    - cron: '43 22 * * *'          # 22:43 UTC = 01:43 Uganda time
+  workflow_dispatch:
+    inputs:
+      only: { description: 'Only one unit (for example CN222). Empty = all', required: false, default: '' }
+permissions: { contents: read }
+concurrency: { group: voices, cancel-in-progress: false }
+env:
+  INDEX_URL: https://emalyris.github.io/wardwise-voices/index.json
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] }
+    defaults: { run: { working-directory: src } }
+    steps:
+      - name: Fetch the private notes (Emalyris/wardwise-explainers)
+        uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.RENDER_TOKEN }}', path: src, persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Kokoro voice model (cached)
+        uses: actions/cache@v4
+        with: { path: src/voices/model, key: kokoro-v1.0 }
+      - name: Tools
+        run: |
+          pip install --quiet kokoro-onnx soundfile numpy
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          mkdir -p voices/model; cd voices/model
+          [ -f kokoro-v1.0.onnx ] || curl -sSLO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+          [ -f voices-v1.0.bin ] || curl -sSLO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+      - name: Record shard ${{ matrix.shard }} of 20
+        run: |
+          curl -fsSL -o old-index.json "$INDEX_URL" || echo '{}' > old-index.json
+          python voices/make.py --notes voices/notes,voices/site --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --only "${{ inputs.only }}"
+          python voices/podcast.py --scripts voices/podcasts --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --only "${{ inputs.only }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: 'shard-${{ matrix.shard }}', path: out, retention-days: 1, if-no-files-found: ignore }
+  publish:
+    needs: record
+    if: always()                    # publish what was recorded, even if one computer failed
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.RENDER_TOKEN }}', path: src, persist-credentials: false, sparse-checkout: voices }
+      - uses: actions/download-artifact@v4
+        with: { path: shards }
+      - name: Join the shards into one site
+        run: |
+          curl -fsSL -o old-index.json "$INDEX_URL" || echo '{}' > old-index.json
+          mkdir -p shards; python3 src/voices/join.py shards site old-index.json
+      - name: Publish to the voices site (Emalyris/wardwise-voices)
+        env: { TOKEN: '${{ secrets.RENDER_TOKEN }}' }
+        run: |
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/Emalyris/wardwise-voices" pub
+          python3 src/voices/join.py --apply site pub
+          cd pub && git config user.name wardwise-bot && git config user.email actions@users.noreply.github.com
+          git add -A && git commit -qm "voices: $(date -u +%F)" && git push -q || echo "nothing new"

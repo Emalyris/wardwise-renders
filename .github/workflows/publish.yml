@@ -1,0 +1,64 @@
+# WHAT THIS FILE DOES: every morning at 08:17 Uganda time, makes the videos in schedule/queue.json (PRIVATE repo
+# Emalyris/wardwise-explainers) that go public in the next 36 hours, uploads them to YouTube (private, set to go public
+# at their time) when the YouTube secrets are here, and puts the files on a Release of the PRIVATE repo, so they are
+# not public before their time. Then it saves the queue there. This repo is public only so the computers are free.
+name: Publish (scheduled)
+on:
+  schedule:
+    - cron: '17 5 * * *'            # 05:17 UTC = 08:17 Uganda time
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: publish, cancel-in-progress: false }
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults: { run: { working-directory: src } }
+    env:
+      GH_TOKEN: ${{ secrets.RENDER_TOKEN }}
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.RENDER_TOKEN }}', path: src }
+      - id: due
+        run: echo "slugs=$(python3 tools/queue.py due 36)" >> "$GITHUB_OUTPUT"
+      - if: steps.due.outputs.slugs != ''
+        uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - if: steps.due.outputs.slugs != ''
+        uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - if: steps.due.outputs.slugs != ''
+        name: ffmpeg 7+
+        run: |
+          curl -sSL -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+          mkdir -p /tmp/ff && tar xJf /tmp/ff.tar.xz -C /tmp/ff --strip-components=1
+          echo "/tmp/ff/bin" >> "$GITHUB_PATH"
+      - if: steps.due.outputs.slugs != ''
+        uses: actions/cache@v4
+        with: { path: src/.lemo, key: 'lemo-8ca0dd805e214bcc1d30714cd5b9d21cc02a454b-yes' }
+      - if: steps.due.outputs.slugs != ''
+        name: Make, upload, release
+        run: |
+          for s in ${{ steps.due.outputs.slugs }}; do
+            echo "::group::$s"
+            if ! sh tools/render.sh "$s" yes; then python3 tools/queue.py mark "$s" failed; echo "::endgroup::"; continue; fi
+            when=$(python3 -c "import json; print(next(e['publish'] for e in json.load(open('schedule/queue.json')) if e['slug']=='$s'))")
+            state=rendered; vid=""
+            if [ -n "$YT_REFRESH_TOKEN" ]; then
+              if vid=$(python3 tools/yt_upload.py "$s" "$when" | tail -1); then state=scheduled; else state=failed; vid=""; fi
+            fi
+            R=Emalyris/wardwise-explainers
+            gh release delete "video-$s" -R $R -y --cleanup-tag 2>/dev/null || true
+            gh release create "video-$s" -R $R out/"$s".mp4 out/"$s".srt out/"$s"-youtube.txt $(ls out/"$s"-status-*.mp4 2>/dev/null) \
+              --title "$s (goes public $when)" --notes "YouTube: ${vid:+https://youtu.be/$vid}${vid:-not uploaded (add the YouTube secrets to wardwise-renders, or upload by hand)}. WhatsApp: download the -status files and post them in order."
+            python3 tools/queue.py mark "$s" "$state" $vid
+            echo "::endgroup::"
+          done
+      - if: steps.due.outputs.slugs != ''
+        name: Save the queue (in the private repo)
+        run: |
+          git config user.name "wardwise-bot"; git config user.email "actions@users.noreply.github.com"
+          git add schedule/queue.json && git commit -m "queue: published $(date -u +%F)" && git pull -q --rebase && git push || echo "nothing to save"
