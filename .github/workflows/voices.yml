@@ -16,7 +16,17 @@ concurrency: { group: voices, cancel-in-progress: false }
 env:
   INDEX_URL: https://emalyris.github.io/wardwise-voices/index.json
 jobs:
+  check:
+    # No RENDER_TOKEN yet? Then skip quietly (no failed run, no email).
+    runs-on: ubuntu-24.04
+    outputs: { ok: '${{ steps.t.outputs.ok }}' }
+    steps:
+      - id: t
+        env: { T: '${{ secrets.RENDER_TOKEN }}' }
+        run: echo "ok=$([ -n "$T" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
   record:
+    needs: check
+    if: needs.check.outputs.ok == 'yes'
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     strategy:
@@ -47,8 +57,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: 'shard-${{ matrix.shard }}', path: out, retention-days: 1, if-no-files-found: ignore }
   publish:
-    needs: record
-    if: always()                    # publish what was recorded, even if one computer failed
+    needs: [check, record]
+    if: always() && needs.check.outputs.ok == 'yes'   # publish what was recorded, even if one computer failed
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
