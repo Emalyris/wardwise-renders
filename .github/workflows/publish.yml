@@ -58,7 +58,8 @@ jobs:
             when=$(python3 -c "import json; print(next(e['publish'] for e in json.load(open('schedule/queue.json')) if e['slug']=='$s'))")
             state=rendered; vid=""
             if [ -n "$YT_REFRESH_TOKEN" ]; then
-              if vid=$(python3 tools/yt_upload.py "$s" "$when" | tail -1); then state=scheduled; else state=failed; vid=""; fi
+              # Keep the program's own answer: "| tail -1" hid a failed upload (it marked the video scheduled).
+              if out=$(python3 tools/yt_upload.py "$s" "$when"); then vid=$(printf '%s\n' "$out" | tail -1); state=scheduled; else state=failed; vid=""; fi
             fi
             R=Emalyris/wardwise-explainers
             gh release delete "video-$s" -R $R -y --cleanup-tag 2>/dev/null || true
