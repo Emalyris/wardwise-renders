@@ -1,0 +1,82 @@
+# WHAT THIS FILE DOES: "Notes to the site" on GitHub's FREE computers (this repo is public, so its runs cost nothing).
+# It is the same job as .github/workflows/sync-notes.yml in the private repo Emalyris/wardwise, which stopped when the
+# private repos ran out of free minutes. Every 3 hours (00:07, 03:07, ... Uganda time) or by hand (Run workflow):
+#   1. fetches the private repos Emalyris/wardwise, Emalyris/Mistra-notes and Emalyris/wardwise-explainers,
+#   2. runs ops/sync-mistra.mjs (in wardwise): every topic the notes checker calls "clean" that is NEW or CHANGED
+#      goes into ops/inbox/notes and ops/inbox/papers (ops/published.json remembers what was sent),
+#   3. pushes that to wardwise. Netlify deploys, and deploy-succeeded makes the Netlify bot upload the inbox:
+#      notes -> Admin > Reviews (pending), papers -> saved unpublished. Nothing goes live by itself.
+#   4. copies the notes and podcast scripts to wardwise-explainers voices/, so "Record note voices" records them.
+# A run that finds nothing new pushes nothing, so Netlify does not build.
+# SECRET: NOTES_TOKEN (or RENDER_TOKEN if it has the same access) = a fine-grained token with "Contents: Read and write"
+# on Emalyris/wardwise, Emalyris/Mistra-notes and Emalyris/wardwise-explainers. Without access the run stops quietly
+# (green, with a note in the summary), so no failed-run emails. Nothing private is saved in this repo; the log shows
+# only unit codes and topic names.
+name: Notes to the site
+on:
+  schedule:
+    - cron: '7 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      units: { description: 'Only these units, comma separated (for example CN121,CN212). Empty = all', required: false, default: '' }
+      dry_run: { description: 'Dry run (only list what would be sent)', type: boolean, default: false }
+permissions: { contents: read }
+concurrency: { group: notes-to-site, cancel-in-progress: false }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs: { ok: '${{ steps.t.outputs.ok }}' }
+    steps:
+      - id: t
+        env: { TOKEN: '${{ secrets.NOTES_TOKEN || secrets.RENDER_TOKEN }}' }
+        run: |
+          ok=yes
+          if [ -z "$TOKEN" ]; then ok=no; echo "No NOTES_TOKEN secret yet: skipped." >> "$GITHUB_STEP_SUMMARY"; fi
+          for r in wardwise Mistra-notes wardwise-explainers; do
+            if [ "$ok" = yes ] && ! git ls-remote -q "https://x-access-token:${TOKEN}@github.com/Emalyris/$r" HEAD >/dev/null 2>&1; then
+              ok=no; echo "The token cannot read Emalyris/$r: skipped. Give NOTES_TOKEN access to it." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
+  sync:
+    needs: check
+    if: needs.check.outputs.ok == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise, token: '${{ secrets.NOTES_TOKEN || secrets.RENDER_TOKEN }}', path: site, sparse-checkout: ops }
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/Mistra-notes, token: '${{ secrets.NOTES_TOKEN || secrets.RENDER_TOKEN }}', path: _notes, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.NOTES_TOKEN || secrets.RENDER_TOKEN }}', path: _explainers, sparse-checkout: voices }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Find new and changed clean topics
+        id: sync
+        working-directory: site
+        run: |
+          U=""; [ -n "${{ inputs.units }}" ] && U="--units ${{ inputs.units }}"
+          D=""; [ "${{ inputs.dry_run }}" = "true" ] && D="--dry"
+          node ops/sync-mistra.mjs --src ../_notes --voices ../_explainers/voices/notes --max 15 $U $D | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Tracker, notes side
+        working-directory: site
+        run: node ops/track-mistra.mjs --src ../_notes | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Send them to the site (push ops/inbox; Netlify then uploads)
+        if: inputs.dry_run != true
+        working-directory: site
+        run: |
+          git config user.name wardwise-bot && git config user.email actions@users.noreply.github.com
+          git add -A ops/inbox ops/published.json ops/tracker/mistra.json
+          git diff --cached --quiet && echo "Nothing new." && exit 0
+          git commit -qm "Notes to the site: new or changed topics from Mistra-notes, tracker updated" && git pull -q --rebase && git push -q
+      - name: Send them to the voice recorder (push to wardwise-explainers)
+        if: inputs.dry_run != true
+        working-directory: _explainers
+        run: |
+          git config user.name wardwise-bot && git config user.email actions@users.noreply.github.com
+          mkdir -p voices/podcasts && git add -A voices/notes voices/podcasts
+          git diff --cached --quiet && echo "No note or podcast text changed: no new voices needed." && exit 0
+          git commit -qm "voices: notes or podcast scripts changed (from Mistra-notes)" && git pull -q --rebase && git push -q

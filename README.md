@@ -20,3 +20,12 @@ the secret `RENDER_TOKEN` and never saves them here.
 - Triggers are only: Run, the timetable. A pull request from a stranger never runs here and never sees the secrets.
 - Never put notes text, keys or student data in this repo. Artifacts here are public (videos and voices are public anyway).
 - Change the recording or video code in `wardwise-explainers`, not here.
+
+## Notes to the site (notes.yml)
+
+Every 3 hours it takes the clean topics from the private repo Mistra-notes and puts them in the WardWise inbox
+(`ops/inbox` of Emalyris/wardwise), at most 15 a run. Netlify then uploads them: notes wait in Admin > Reviews,
+papers are saved unpublished. It also gives the notes and podcast scripts to the voice recorder.
+It needs the secret **NOTES_TOKEN**: a fine-grained token with "Contents: Read and write" on Emalyris/wardwise,
+Emalyris/Mistra-notes and Emalyris/wardwise-explainers. Without it the run ends green and does nothing.
+By hand: Actions > "Notes to the site" > Run workflow (units, for example CN121; tick "Dry run" to only see the list).
