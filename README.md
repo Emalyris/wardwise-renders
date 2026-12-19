@@ -6,7 +6,8 @@ the secret `RENDER_TOKEN` and never saves them here.
 
 | Workflow | When | What it does |
 |---|---|---|
-| Record note voices | every night 01:43 Uganda, or Run (one unit or all) | Note voices + two-host podcasts on 20 computers, published to `wardwise-voices`. Only changed notes are recorded. |
+| Record note voices | every night 05:13 Uganda, or Run (one unit or all) | Note voices + two-host podcasts on 20 computers, published to `wardwise-voices`. Only changed notes are recorded; the old voice goes to the archive (release files + archive.json). |
+| Archive old voices (once) | Run, once | Keeps the voices deleted by the 19 Dec 2026 re-recording (from the git history) in the archive. |
 | Publish (scheduled) | every morning 08:17 Uganda, or Run | Makes the videos in `schedule/queue.json` due in 36 hours, uploads to YouTube (if its secrets are here), Release in the private repo. |
 | Render a video | Run (type the slug) | One video; download the files from the run. |
 

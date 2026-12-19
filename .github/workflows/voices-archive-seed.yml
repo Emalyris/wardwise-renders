@@ -1,0 +1,33 @@
+# WHAT THIS FILE DOES (voices 1.5.0, run ONCE by hand): puts the voices that an earlier publish deleted into the voice
+# archive. On 19 Dec 2026 every voice was recorded again (sound design 1.4.0) before the archive existed; the voices
+# from before are still in the git history of wardwise-voices (commit ff0b0366..., 18 Dec). This run takes them from
+# that commit, uploads them as release files "archive-<date>-<n>" and writes archive.json on the voices site.
+# Actions > "Archive old voices (once)" > Run workflow. It downloads about 2 GB on GitHub's computer (free, public repo).
+name: Archive old voices (once)
+on:
+  workflow_dispatch:
+    inputs:
+      old_commit: { description: 'The wardwise-voices commit whose voices to keep', required: true, default: 'ff0b0366a3acb06b050dd421a1a54ff5128b48a3' }
+permissions: { contents: read }
+concurrency: { group: voices, cancel-in-progress: false }
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env: { TOKEN: '${{ secrets.RENDER_TOKEN }}', GH_TOKEN: '${{ secrets.RENDER_TOKEN }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: Emalyris/wardwise-explainers, token: '${{ secrets.RENDER_TOKEN }}', path: src, persist-credentials: false, sparse-checkout: voices }
+      - name: The voices site now, and as it was at the old commit
+        run: |
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/Emalyris/wardwise-voices" pub
+          git clone --filter=blob:none --no-checkout "https://x-access-token:${TOKEN}@github.com/Emalyris/wardwise-voices" old
+          cd old && git checkout -q "${{ inputs.old_commit }}"
+      - name: Keep every old voice that is not live any more
+        run: |
+          python3 src/voices/archive.py seed old pub archive-out "$(date -u +%F)-seed"
+          bash src/voices/upload-archive.sh archive-out Emalyris/wardwise-voices
+      - name: Publish archive.json
+        run: |
+          cd pub && git config user.name wardwise-bot && git config user.email actions@users.noreply.github.com
+          git add archive.json && git commit -qm "voices: archive of the voices before 19 Dec 2026" && git pull -q --rebase && git push -q || echo "nothing new"

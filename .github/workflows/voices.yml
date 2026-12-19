@@ -3,11 +3,14 @@
 # This repo is PUBLIC so GitHub's computers are free. The notes themselves stay in the PRIVATE repo
 # Emalyris/wardwise-explainers: each run fetches them with the secret RENDER_TOKEN. Nothing private is saved here.
 # Only notes and podcasts whose words changed are recorded again (it compares with the live index.json).
+# Voices 1.5.0: the OLD recording of a changed note is not deleted: it goes into the voice archive (release files
+# "archive-<date>" of wardwise-voices, listed in archive.json). If a note goes back to old words, its old voice comes
+# back from the archive without recording. Edited site notes arrive in voices/site from the WardWise bot (03:41).
 # Runs: every night (catches new notes), or Actions > "Record note voices" > Run workflow (one unit or all).
 name: Record note voices
 on:
   schedule:
-    - cron: '43 22 * * *'          # 22:43 UTC = 01:43 Uganda time
+    - cron: '13 2 * * *'           # 02:13 UTC = 05:13 Uganda time (after the WardWise bot sends edited notes at 03:41)
   workflow_dispatch:
     inputs:
       only: { description: 'Only one unit (for example CN222). Empty = all', required: false, default: '' }
@@ -15,6 +18,7 @@ permissions: { contents: read }
 concurrency: { group: voices, cancel-in-progress: false }
 env:
   INDEX_URL: https://emalyris.github.io/wardwise-voices/index.json
+  ARCHIVE_URL: https://emalyris.github.io/wardwise-voices/archive.json
 jobs:
   check:
     # No RENDER_TOKEN yet? Then skip quietly (no failed run, no email).
@@ -52,8 +56,9 @@ jobs:
       - name: Record shard ${{ matrix.shard }} of 20
         run: |
           curl -fsSL -o old-index.json "$INDEX_URL" || echo '{}' > old-index.json
-          python voices/make.py --notes voices/notes,voices/site --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --only "${{ inputs.only }}"
-          python voices/podcast.py --scripts voices/podcasts --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --only "${{ inputs.only }}"
+          curl -fsSL -o old-archive.json "$ARCHIVE_URL" || echo '{}' > old-archive.json
+          python voices/make.py --notes voices/notes,voices/site --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --archive old-archive.json --only "${{ inputs.only }}"
+          python voices/podcast.py --scripts voices/podcasts --out ../out --shard ${{ matrix.shard }}/20 --old old-index.json --archive old-archive.json --only "${{ inputs.only }}"
       - uses: actions/upload-artifact@v4
         with: { name: 'shard-${{ matrix.shard }}', path: out, retention-days: 1, if-no-files-found: ignore }
   publish:
@@ -69,10 +74,11 @@ jobs:
         run: |
           curl -fsSL -o old-index.json "$INDEX_URL" || echo '{}' > old-index.json
           mkdir -p shards; python3 src/voices/join.py shards site old-index.json
-      - name: Publish to the voices site (Emalyris/wardwise-voices)
-        env: { TOKEN: '${{ secrets.RENDER_TOKEN }}' }
+      - name: Publish to the voices site (Emalyris/wardwise-voices), old voices to the archive first
+        env: { TOKEN: '${{ secrets.RENDER_TOKEN }}', GH_TOKEN: '${{ secrets.RENDER_TOKEN }}' }
         run: |
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/Emalyris/wardwise-voices" pub
-          python3 src/voices/join.py --apply site pub
+          python3 src/voices/join.py --apply site pub archive-out "$(date -u +%F-%H%M)"
+          bash src/voices/upload-archive.sh archive-out Emalyris/wardwise-voices
           cd pub && git config user.name wardwise-bot && git config user.email actions@users.noreply.github.com
           git add -A && git commit -qm "voices: $(date -u +%F)" && git push -q || echo "nothing new"
